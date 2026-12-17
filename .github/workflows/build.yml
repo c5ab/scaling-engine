@@ -1,0 +1,79 @@
+
+name: Nuvio Android 5.1 Compatibility Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Nuvio
+        uses: actions/checkout@v4
+        with:
+          repository: NuvioMedia/NuvioTV
+          ref: dev
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure Android SDK
+        run: |
+          sdkmanager "platforms;android-36"
+          sdkmanager "build-tools;36.0.0"
+          sdkmanager "ndk;29.0.14206865"
+
+      - name: Patch minimum SDK and architecture
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          old = "minSdk = 24"
+          if old not in s:
+              raise SystemExit("Could not find minSdk = 24")
+
+          s = s.replace(old, "minSdk = 22", 1)
+
+          marker = "defaultConfig {"
+          addition = """defaultConfig {
+                  ndk {
+                      abiFilters += listOf("armeabi-v7a")
+                  }"""
+
+          if marker not in s:
+              raise SystemExit("Could not find defaultConfig")
+
+          s = s.replace(marker, addition, 1)
+          p.write_text(s)
+
+          print("Patched minSdk to 22")
+          print("Restricted native ABI to ARMv7")
+          PY
+
+      - name: Build Nuvio
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleFullDebug \
+            --stacktrace \
+            --no-daemon
+
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-android5-armv7
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: warn
